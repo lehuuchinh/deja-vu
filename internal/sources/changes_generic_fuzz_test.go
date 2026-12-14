@@ -34,28 +34,30 @@ func changePaths(cs []Change) []string {
 	return out
 }
 
-// Gemini's chats are one JSON document in older versions and JSONL in newer
-// ones. A byte order mark before either hides nothing.
+// A byte order mark before a transcript hides nothing, in Amp's threads, which
+// are one JSON document, nor in Gemini's JSONL.
 func TestGenericChangesReadsPastAByteOrderMark(t *testing.T) {
-	const (
-		call = `"toolCalls":[{"id":"r1","name":"replace","args":{"file_path":"/Users/x/gateway/pool.go","old_string":"a","new_string":"b"},"status":"success"}]`
-		head = `"sessionId":"s1","projectHash":"abc","startTime":"2026-07-20T21:07:00.000Z","lastUpdated":"2026-07-20T21:08:00.000Z"`
-		user = `{"id":"u1","timestamp":"2026-07-20T21:07:01.000Z","type":"user","content":"edit pool.go"}`
-		edit = `{"id":"g1","timestamp":"2026-07-20T21:07:02.000Z","type":"gemini","content":"Done.","model":"gemini-3",` + call + `}`
-	)
-	for _, tc := range []struct{ name, file, body string }{
-		{"json", "session-2026-07-20T21-07-s1.json", "{" + head + `,"messages":[` + "\n" + user + ",\n" + edit + "]}"},
-		{"jsonl", "session-2026-07-20T21-07-s1.jsonl", "{" + head + `,"kind":"main"}` + "\n" + user + "\n" + edit + "\n"},
+	root := t.TempDir()
+	t.Setenv("DEJA_AMP_ROOT", root)
+	_, chats := geminiTree(t)
+	amp := `{"v":7,"id":"T-1","created":1774950000000,"messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"edit pool.go"}],"meta":{"sentAt":1774950000000}},` + "\n" +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"edit_file","input":{"path":"/Users/x/gateway/pool.go","old_str":"a","new_str":"b"}}]}]}`
+	gemini := `{"sessionId":"s1","projectHash":"abc","startTime":"2026-07-20T21:07:00.000Z","lastUpdated":"2026-07-20T21:08:00.000Z","kind":"main"}
+{"id":"u1","timestamp":"2026-07-20T21:07:01.000Z","type":"user","content":[{"text":"edit pool.go"}]}
+{"id":"g1","timestamp":"2026-07-20T21:07:02.000Z","type":"gemini","content":"Done.","model":"gemini-3","toolCalls":[{"id":"r1","name":"replace","args":{"file_path":"/Users/x/gateway/pool.go","old_string":"a","new_string":"b"},"status":"success"}]}
+`
+	for _, tc := range []struct{ harness, id, path, body string }{
+		{"amp", "T-1", filepath.Join(root, "T-1.json"), amp},
+		{"gemini", "s1", filepath.Join(chats, "session-2026-07-20T21-07-s1.jsonl"), gemini},
 	} {
 		for _, mark := range []string{"", string(utf8BOM)} {
-			_, chats := geminiTree(t)
-			p := filepath.Join(chats, tc.file)
-			if err := os.WriteFile(p, []byte(mark+tc.body), 0o600); err != nil {
+			if err := os.WriteFile(tc.path, []byte(mark+tc.body), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			got := Changes(model.Session{Harness: "gemini", ID: "s1", Path: p})
+			got := Changes(model.Session{Harness: tc.harness, ID: tc.id, Path: tc.path})
 			if want := []Change{{Path: "pool.go", Old: "a", New: "b"}}; !slices.Equal(got, want) {
-				t.Errorf("%s, mark %q: Changes = %+v, want %+v", tc.name, mark, got, want)
+				t.Errorf("%s, mark %q: Changes = %+v, want %+v", tc.harness, mark, got, want)
 			}
 		}
 	}

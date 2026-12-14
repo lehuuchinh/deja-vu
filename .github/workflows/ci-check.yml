@@ -21,7 +21,9 @@ jobs:
         if: always()
         run: |
           cp internal/sources/changes_generic.go /tmp/new.go
-          git show "HEAD~2:internal/sources/changes_generic.go" > internal/sources/changes_generic.go
+          git show "origin/main:internal/sources/changes_generic.go" > internal/sources/changes_generic.go
+          sed -i 's/"bytes"/"bufio"\n\t"bytes"/' internal/sources/changes_generic.go
+          awk '/^\/\/ walkGenericJSON walks/{f=1} f{print} f&&/^}/{exit}' /tmp/new.go | sed '/Peek/,/^\t}/d' >> internal/sources/changes_generic.go
           go test -count=1 ./internal/sources -run 'TestGenericChanges|TestChanges|FuzzGenericChangesWalk' 2>&1 | grep -E '^ *--- FAIL|_test.go|^ok|^FAIL' || true
           cp /tmp/new.go internal/sources/changes_generic.go
       - name: The tests find broken code
