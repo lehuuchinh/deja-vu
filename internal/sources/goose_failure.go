@@ -1,10 +1,14 @@
 package sources
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // GooseTurnState is what goose's store says about the session's current
 // turn: the output of the newest shell command that failed, and the files the
-// agent's editor calls changed, newest first.
+// agent's editor calls changed or read, newest first. A file the turn changed
+// is there with its newest change, also when a later call only read it.
 type GooseTurnState struct {
 	Failure   string
 	Edits     []string
@@ -42,7 +46,7 @@ func gooseTurnIn(db, q string) (GooseTurnState, bool) {
 	}
 	defer func() { _, _ = cmd.abortWait() }()
 	found := false
-	seen := map[string]bool{}
+	files := map[string]gooseTurnFile{}
 	for dec.More() {
 		var r map[string]any
 		if dec.Decode(&r) != nil {
@@ -54,7 +58,8 @@ func gooseTurnIn(db, q string) (GooseTurnState, bool) {
 			continue
 		}
 		person := false
-		for _, it := range items {
+		// The rows come newest first; a message lists its own parts oldest first.
+		for _, it := range slices.Backward(items) {
 			m, ok := it.(map[string]any)
 			if !ok {
 				continue
@@ -68,11 +73,7 @@ func gooseTurnIn(db, q string) (GooseTurnState, bool) {
 					st.Failure = gooseToolResult(m)
 				}
 			case "toolRequest":
-				if ec := gooseEditCall(m); ec.FilePath != "" && !seen[ec.FilePath] {
-					seen[ec.FilePath] = true
-					st.Edits = append(st.Edits, ec.FilePath)
-					st.EditCalls = append(st.EditCalls, ec)
-				}
+				st.addCall(gooseEditCall(m), gooseReadCall(m), files)
 			case "text":
 				if str(r["role"]) == "user" && withoutGooseTurnContext(str(m["text"])) != "" {
 					person = true
@@ -84,6 +85,45 @@ func gooseTurnIn(db, q string) (GooseTurnState, bool) {
 		}
 	}
 	return st, found
+}
+
+// gooseTurnFile is a file's place in GooseTurnState's lists, and whether every
+// call seen on it so far only read it.
+type gooseTurnFile struct {
+	at       int
+	readOnly bool
+}
+
+// addCall records a call older than all those already in st. A file is listed
+// once, where its newest call put it, and an edit takes the place of the reads
+// that came after it.
+func (st *GooseTurnState) addCall(ec EditCall, reads bool, files map[string]gooseTurnFile) {
+	if ec.FilePath == "" {
+		return
+	}
+	f, seen := files[ec.FilePath]
+	if !seen {
+		files[ec.FilePath] = gooseTurnFile{at: len(st.EditCalls), readOnly: reads}
+		st.Edits = append(st.Edits, ec.FilePath)
+		st.EditCalls = append(st.EditCalls, ec)
+		return
+	}
+	if f.readOnly && !reads {
+		st.EditCalls[f.at] = ec
+		files[ec.FilePath] = gooseTurnFile{at: f.at}
+	}
+}
+
+// gooseReadCall reports whether a call gooseEditCall knows only reads its file.
+func gooseReadCall(m map[string]any) bool {
+	name, args := gooseToolCall(m)
+	switch strings.TrimPrefix(name, "developer__") {
+	case "read", "read_file", "view_file":
+		return true
+	case "text_editor":
+		return str(args["command"]) == "view"
+	}
+	return false
 }
 
 // gooseEditCall is the file and old/new snippet an editor or reader call
@@ -107,6 +147,6 @@ func gooseEditCall(m map[string]any) EditCall {
 		return EditCall{}
 	}
 	oldS := firstNonEmpty(str(args["old_text"]), str(args["old_str"]), str(args["old_string"]), str(args["before"]))
-	newS := firstNonEmpty(str(args["new_text"]), str(args["new_str"]), str(args["new_string"]), str(args["file_text"]), str(args["content"]), str(args["diff"]))
+	newS := firstNonEmpty(str(args["new_text"]), str(args["new_str"]), str(args["new_string"]), str(args["after"]), str(args["file_text"]), str(args["content"]), str(args["diff"]))
 	return EditCall{ToolName: strings.TrimPrefix(name, "developer__"), FilePath: p, OldString: oldS, NewString: newS}
 }
