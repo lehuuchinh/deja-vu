@@ -6,10 +6,10 @@ CUT = 'i := strings.LastIndexAny(p, `/\\`)'
 BREAKS = [
     ("only slashes separate", CUT, 'i := strings.LastIndexAny(p, "/")'),
     ("parent not trimmed", "return strings.TrimRight(p[:max(i, 0)], `/\\`), p[i+1:]", "return p[:max(i, 0)], p[i+1:]"),
-    ("path not cleaned", "filepath.Clean(strings.TrimRight(cwd, `/\\`))", "strings.TrimRight(cwd, `/\\`)"),
+    ("path not cleaned", "filepath.Clean(strings.TrimRight(cwd, `/\\`))", "strings.TrimRight(cwd, `/\\`)+filepath.Base(cwd)[:0]"),
     ("end not trimmed", "filepath.Clean(strings.TrimRight(cwd, `/\\`))", "filepath.Clean(cwd)"),
     ("any folder is worktrees", 'last == "worktrees"', 'last != ""'),
-    ("any folder is a dot dir", "isWorktreeDotDir(dir) && canBeWorkspaceRoot(root)", "canBeWorkspaceRoot(root)"),
+    ("any folder is a dot dir", "isWorktreeDotDir(dir) && canBeWorkspaceRoot(root)", 'dir != "" && canBeWorkspaceRoot(root)'),
     ("worktree root not checked", "isWorktreeDotDir(dir) && canBeWorkspaceRoot(root)", "isWorktreeDotDir(dir)"),
     ("chat root not checked", "chatFolderName.MatchString(name) && canBeWorkspaceRoot(parent)", "chatFolderName.MatchString(name)"),
     ("empty root", 'dir == "" || dir == "."', 'dir == "."'),
