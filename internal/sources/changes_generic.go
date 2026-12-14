@@ -1,9 +1,9 @@
 package sources
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
-	"io"
 	"os"
 	"path"
 	"regexp"
@@ -62,29 +62,8 @@ func genericChanges(s model.Session) []Change {
 		return nil
 	}
 	w := &editWalker{seen: map[Change]bool{}}
-	walkedJSONL := false
-	if ext == ".jsonl" {
-		walkedJSONL = walkGenericJSONL(s.Path, w)
-	}
-	if !walkedJSONL {
-		f, openErr := os.Open(s.Path)
-		if openErr != nil {
-			return nil
-		}
-		defer f.Close()
-		dec := json.NewDecoder(f)
-		for {
-			var v any
-			if decErr := dec.Decode(&v); decErr != nil {
-				if decErr == io.EOF {
-					break
-				}
-				// A line that is not JSON ends the walk where it stands; what
-				// was read before it still counts.
-				break
-			}
-			w.walk(v, "", false, false, 0)
-		}
+	if ext != ".jsonl" || !walkGenericJSONL(s.Path, w) {
+		walkGenericJSON(s.Path, w)
 	}
 	if len(w.out) == 0 {
 		return nil
@@ -103,6 +82,30 @@ func genericChanges(s model.Session) []Change {
 		w.out[i].Path = relTo(cwd, w.out[i].Path)
 	}
 	return w.out
+}
+
+// walkGenericJSON walks the JSON values of a file one after another, however
+// they are laid out on its lines.
+func walkGenericJSON(file string, w *editWalker) {
+	f, err := os.Open(file)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	r := bufio.NewReader(f)
+	if head, _ := r.Peek(len(utf8BOM)); bytes.Equal(head, utf8BOM) {
+		_, _ = r.Discard(len(utf8BOM))
+	}
+	dec := json.NewDecoder(r)
+	for {
+		var v any
+		// A value that is not JSON ends the walk where it stands; what was
+		// read before it still counts.
+		if dec.Decode(&v) != nil {
+			return
+		}
+		w.walk(v, "", false, false, 0)
+	}
 }
 
 func walkGenericJSONL(file string, w *editWalker) bool {
@@ -125,12 +128,13 @@ func walkGenericJSONL(file string, w *editWalker) bool {
 			}
 			return
 		}
-		if !lineMayCarryEditOrCwd(line, w.cwd != "" || lineNo > 8) {
+		mayEdit := lineMayCarryEditOrCwd(line, w.cwd != "" || lineNo > 8)
+		if !mayEdit && (w.cwd != "" || !lineNamesCwd(line)) {
 			return
 		}
 		var v any
 		if json.Unmarshal(line, &v) != nil {
-			stopped = true
+			stopped = mayEdit
 			return
 		}
 		w.walk(v, "", false, false, 0)
@@ -152,6 +156,18 @@ func lineMayCarryEditOrCwd(line []byte, hasCwd bool) bool {
 		return false
 	}
 	return lineContainsAny(line, editOldKeys) || lineContainsAny(line, editContentKeys)
+}
+
+// lineNamesCwd reports whether a line has a field for the directory the
+// session ran in. The quotes are part of the search: in JSON that a message
+// only quotes they are escaped, and that is not the session's directory.
+func lineNamesCwd(line []byte) bool {
+	for _, k := range editCwdKeys {
+		if bytes.Contains(line, []byte(`"`+k+`"`)) {
+			return true
+		}
+	}
+	return bytes.Contains(line, []byte(`"directories"`))
 }
 
 func lineContainsAny(line []byte, keys []string) bool {
@@ -290,7 +306,8 @@ func firstStringFieldOK(m map[string]any, keys []string) (string, bool) {
 }
 
 // commonDir is the directory every absolute edit path sits under, for a
-// transcript that never names the directory it ran in.
+// transcript that never names the directory it ran in. "" when they share only
+// the root or the drive, which says nothing about where that was.
 func commonDir(cs []Change) string {
 	dir := ""
 	for _, c := range cs {
@@ -307,7 +324,7 @@ func commonDir(cs []Change) string {
 			dir = path.Dir(dir)
 		}
 	}
-	if dir == "/" || dir == "." {
+	if dir == "/" || dir == "." || isDriveSegment(dir) {
 		return ""
 	}
 	return dir
