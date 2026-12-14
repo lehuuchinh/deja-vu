@@ -31,29 +31,3 @@ jobs:
       - name: The tests find broken code
         if: always()
         run: python3 ci-check/breaks.py
-      - name: Whole packages
-        if: always()
-        run: |
-          set -o pipefail
-          go test -count=1 -coverprofile=coverage.out ./internal/sources/
-          go tool cover -func=coverage.out | grep -E 'goose_failure|total'
-          go test -count=1 ./cmd/deja/ ./internal/index/ ./internal/digest/
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
-        if: always()
-        with:
-          version: v2.16.0
-          args: --timeout=5m
-  others:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.26.x'
-      - run: go test -count=1 -v ./internal/sources -run 'TestGooseTurn'

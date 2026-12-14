@@ -12,8 +12,8 @@ BREAKS = [
     ("read is an edit", 'case "read", "read_file", "view_file":\n\t\treturn true', 'case "read_file", "view_file":\n\t\treturn true'),
     ("read_file is an edit", 'case "read", "read_file", "view_file":\n\t\treturn true', 'case "read", "view_file":\n\t\treturn true'),
     ("view_file is an edit", 'case "read", "read_file", "view_file":\n\t\treturn true', 'case "read", "read_file":\n\t\treturn true'),
-    ("text_editor view is an edit", 'return str(args["command"]) == "view"', "return false"),
-    ("every text_editor call is a read", 'return str(args["command"]) == "view"', "return true"),
+    ("text_editor view is an edit", 'return str(args["command"]) == "view"', "_ = args\n\t\treturn false"),
+    ("every text_editor call is a read", 'return str(args["command"]) == "view"', "_ = args\n\t\treturn true"),
     ("after not read", 'str(args["after"]), ', ""),
 ]
 text = P.read_text(encoding="utf-8"); bad = 0
