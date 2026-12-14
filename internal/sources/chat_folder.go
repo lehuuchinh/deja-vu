@@ -17,25 +17,38 @@ import (
 var chatFolderName = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$`)
 
 // ChatWorkspaceRoot is the workspace root a per-chat folder or a harness
-// `.<dir>/worktrees/<name>` checkout sits in (outside a home root), so every
-// session under it is one project rather than one project each (#4735). ok is
-// false for any other directory.
+// `.<dir>/worktrees/<name>` checkout sits in, so every session under it is one
+// project rather than one project each (#4735). ok is false for any other
+// directory, and for one directly under a home or filesystem root. `/` and `\`
+// both separate on every host: a synced store holds the other one's paths.
 func ChatWorkspaceRoot(cwd string) (string, bool) {
-	clean := strings.TrimRight(cwd, `/\`)
-	if w, dp := filepath.Dir(clean), filepath.Dir(filepath.Dir(clean)); filepath.Base(w) == "worktrees" && isWorktreeDotDir(filepath.Base(dp)) {
-		root := filepath.Dir(dp)
-		if root != "." && root != clean && filepath.Dir(root) != root && !isHomeRootPath(root) {
+	parent, name := cutLastSegment(filepath.Clean(strings.TrimRight(cwd, `/\`)))
+	if dot, last := cutLastSegment(parent); last == "worktrees" {
+		if root, dir := cutLastSegment(dot); isWorktreeDotDir(dir) && canBeWorkspaceRoot(root) {
 			return root, true
 		}
 	}
-	if !chatFolderName.MatchString(filepath.Base(clean)) {
-		return "", false
+	if chatFolderName.MatchString(name) && canBeWorkspaceRoot(parent) {
+		return parent, true
 	}
-	root := filepath.Dir(clean)
-	if root == "." || root == clean || filepath.Dir(root) == root {
-		return "", false
+	return "", false
+}
+
+// cutLastSegment is p up to its last separator, and the name after it. dir is
+// empty for a lone name and for one at the root.
+func cutLastSegment(p string) (dir, name string) {
+	i := strings.LastIndexAny(p, `/\`)
+	return strings.TrimRight(p[:max(i, 0)], `/\`), p[i+1:]
+}
+
+// canBeWorkspaceRoot reports whether sessions under dir may share one project:
+// not for a drive, a UNC share or a home directory, which hold unrelated ones.
+func canBeWorkspaceRoot(dir string) bool {
+	if dir == "" || dir == "." || isDriveSegment(dir) || isHomeRootPath(dir) {
+		return false
 	}
-	return root, true
+	share, unc := strings.CutPrefix(dir, `\\`)
+	return !unc || strings.Count(slashed(share), "/") > 1
 }
 
 // dropChatFolder is segs without a trailing per-chat folder or `.<dir>/worktrees/<name>`.
@@ -43,7 +56,7 @@ func dropChatFolder(segs []string) []string {
 	if n := len(segs); n >= 4 && isWorktreeDotDir(segs[n-3]) && segs[n-2] == "worktrees" && !isDriveSegment(segs[n-4]) && !isHomeRootSegs(segs[:n-3]) {
 		return segs[:n-3]
 	}
-	if n := len(segs); n >= 2 && chatFolderName.MatchString(segs[n-1]) && !isDriveSegment(segs[n-2]) {
+	if n := len(segs); n >= 2 && chatFolderName.MatchString(segs[n-1]) && !isDriveSegment(segs[n-2]) && !isHomeRootSegs(segs[:n-1]) {
 		return segs[:n-1]
 	}
 	return segs
